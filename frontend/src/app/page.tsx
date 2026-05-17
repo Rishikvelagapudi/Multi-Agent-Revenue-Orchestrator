@@ -1,360 +1,516 @@
 'use client'
 
 import { useState, useRef, useEffect } from 'react'
-import { motion, useInView } from 'framer-motion'
-import apiClient from '@/lib/api-client'
+import { motion, AnimatePresence } from 'framer-motion'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { CardWatermark } from '@/components/ui/card-watermark'
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Icons } from '@/components/ui/icons'
-import { ActivityChart } from '@/components/ActivityChart'
 import { cn } from '@/lib/utils'
 
-// Animation variants
-const containerVariants = {
-  hidden: { opacity: 0 },
-  visible: {
-    opacity: 1,
-    transition: {
-      staggerChildren: 0.1,
-      delayChildren: 0.1,
-    },
-  },
-}
-
-const itemVariants = {
-  hidden: { opacity: 0, y: 20 },
-  visible: {
-    opacity: 1,
-    y: 0,
-    transition: {
-      duration: 0.5,
-      ease: [0.25, 0.46, 0.45, 0.94],
-    },
-  },
-}
-
-// Animated number component
-function AnimatedNumber({
-  value,
-  suffix = '',
-  duration = 1000,
-}: {
-  value: number
-  suffix?: string
-  duration?: number
-}) {
-  const [displayValue, setDisplayValue] = useState(0)
-  const ref = useRef<HTMLSpanElement>(null)
-  const isInView = useInView(ref, { once: true, amount: 0.5 })
-  const hasAnimated = useRef(false)
-
-  useEffect(() => {
-    if (!isInView || hasAnimated.current) return
-    hasAnimated.current = true
-
-    const startTime = performance.now()
-
-    const animate = (currentTime: number) => {
-      const elapsed = currentTime - startTime
-      const progress = Math.min(elapsed / duration, 1)
-      const eased = 1 - Math.pow(2, -10 * progress)
-
-      setDisplayValue(Math.round(eased * value))
-
-      if (progress < 1) {
-        requestAnimationFrame(animate)
-      } else {
-        setDisplayValue(value)
-      }
-    }
-
-    requestAnimationFrame(animate)
-  }, [value, duration, isInView])
-
-  const formatValue = (num: number): string => {
-    if (num >= 1000) {
-      return (num / 1000).toFixed(1) + 'K'
-    }
-    return num.toString()
-  }
-
-  return (
-    <span ref={ref}>
-      {formatValue(displayValue)}
-      {suffix}
-    </span>
-  )
-}
-
-// Stats Card Component with Bento styling
-interface StatCardProps {
+// Types for the flowchart nodes
+interface FlowNode {
+  id: string
   title: string
-  value: number
-  suffix?: string
-  icon: React.ElementType
-  trend?: { value: string; positive: boolean }
-  colorClass: string
-  delay?: number
+  description: string
+  type: 'agent' | 'workbench'
+  icon: any
+  subIcons?: any[]
+  conditionLabel?: string
+  status: 'idle' | 'running' | 'completed' | 'paused'
 }
 
-function StatCard({
-  title,
-  value,
-  suffix = '',
-  icon: Icon,
-  trend,
-  colorClass,
-  delay = 0,
-}: StatCardProps) {
-  return (
-    <motion.div
-      variants={itemVariants}
-      initial='hidden'
-      animate='visible'
-      transition={{ delay }}
-      whileHover={{ y: -4 }}
-    >
-      <Card className='group relative h-full cursor-default overflow-hidden'>
-        {/* Branded watermark texture */}
-        <CardWatermark opacity={3} scale={0.9} />
-        <CardContent className='relative z-10 p-5'>
-          <div className='flex items-start justify-between'>
-            <div className='space-y-2'>
-              {/* Micro label */}
-              <p className='text-micro uppercase text-brand-muted transition-colors duration-200 group-hover:text-brand-cornflower'>
-                {title}
-              </p>
-              {/* Display number */}
-              <p className='font-display text-[2.25rem] font-bold leading-none tracking-tight text-brand-navy'>
-                <AnimatedNumber value={value} suffix={suffix} />
-              </p>
-              {/* Trend */}
-              {trend && (
-                <motion.p
-                  className={cn(
-                    'flex items-center gap-1 text-xs font-medium',
-                    trend.positive ? 'text-emerald-600' : 'text-red-500'
-                  )}
-                  initial={{ opacity: 0, x: -10 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: delay + 0.3 }}
-                >
-                  {trend.positive ? (
-                    <Icons.trendingUp className='h-3 w-3' strokeWidth={2} />
-                  ) : (
-                    <Icons.trendingUp
-                      className='h-3 w-3 rotate-180'
-                      strokeWidth={2}
-                    />
-                  )}
-                  {trend.value}
-                </motion.p>
-              )}
-            </div>
-            {/* Icon */}
-            <motion.div
-              className={cn(
-                'rounded-xl p-2.5 text-white',
-                'shadow-lg',
-                colorClass
-              )}
-              whileHover={{ scale: 1.15, rotate: 5 }}
-              transition={{ type: 'spring', stiffness: 400, damping: 17 }}
-            >
-              <Icon className='h-5 w-5' strokeWidth={1.5} />
-            </motion.div>
-          </div>
-        </CardContent>
-      </Card>
-    </motion.div>
-  )
-}
+export default function HomePage() {
+  const [isRunning, setIsRunning] = useState(false)
+  const [activeStepIndex, setActiveStepIndex] = useState<number>(-1)
+  const [scale, setScale] = useState<number>(0.9)
+  const [demoState, setDemoState] = useState<any>({ status: 'idle', trace: [] })
 
-// Hero Section
-function HeroSection({ userName }: { userName?: string }) {
-  const firstName = userName?.split(' ')[0] || 'there'
+  // Define the exact 7 steps from the user's diagram
+  const [nodes, setNodes] = useState<FlowNode[]>([
+    {
+      id: 'prospect-intel',
+      title: 'Prospect Intel Agent',
+      description: 'Enrich and score the prospect lead based on company information and ICP rules from the Revenue Knowledge Brain.',
+      type: 'agent',
+      icon: Icons.brain,
+      subIcons: [Icons.bot, Icons.sparkles],
+      status: 'idle'
+    },
+    {
+      id: 'crm-guardian',
+      title: 'CRM Guardian Agent',
+      description: 'Validate CRM data completeness and verify compliance requirements.',
+      type: 'agent',
+      icon: Icons.shield,
+      subIcons: [Icons.bot],
+      status: 'idle'
+    },
+    {
+      id: 'crm-workbench',
+      title: 'CRM Workbench',
+      description: 'Route to Workbench to manually resolve missing CRM fields.',
+      type: 'workbench',
+      icon: Icons.user,
+      conditionLabel: 'Is Dirty',
+      status: 'idle'
+    },
+    {
+      id: 'policy-sentinel',
+      title: 'Policy Sentinel Agent',
+      description: 'Evaluate discount and business policies using rules from the Revenue Knowledge Brain.',
+      type: 'agent',
+      icon: Icons.shield,
+      subIcons: [Icons.bot, Icons.sparkles],
+      conditionLabel: 'CRM Workbench Approved',
+      status: 'idle'
+    },
+    {
+      id: 'policy-workbench',
+      title: 'Policy Workbench',
+      description: 'Route to AI Workbench to manually review the discount policy.',
+      type: 'workbench',
+      icon: Icons.user,
+      conditionLabel: 'Needs Review',
+      status: 'idle'
+    },
+    {
+      id: 'deal-composer',
+      title: 'Deal Composer Agent',
+      description: 'Generate proposal and SLA documents using templates from the Revenue Knowledge Brain.',
+      type: 'agent',
+      icon: Icons.fileText,
+      subIcons: [Icons.bot, Icons.sparkles],
+      conditionLabel: 'Policy Workbench Approved',
+      status: 'idle'
+    },
+    {
+      id: 'revenue-pulse',
+      title: 'Revenue Pulse Agent',
+      description: 'Track workflow metrics and update analytics dashboard with execution traces and approval matrices from Knowledge Brain.',
+      type: 'agent',
+      icon: Icons.activity,
+      subIcons: [Icons.bot, Icons.trendingUp],
+      status: 'idle'
+    }
+  ])
 
-  return (
-    <motion.div
-      className='col-span-12 py-2'
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.6, ease: [0.25, 0.46, 0.45, 0.94] }}
-    >
-      <h1 className='text-display-3 font-bold tracking-tight text-brand-navy lg:text-display-2'>
-        Where Intelligence <br className='hidden sm:block' />
-        <span className='text-gradient'>Meets Human.</span>
-      </h1>
-      <p className='mt-4 text-lg font-light text-muted-foreground'>
-        Welcome back, {firstName}. Your AI Command Center is ready.
-      </p>
-    </motion.div>
-  )
-}
+  // Helper to map log streams to node indexes
+  const getStepIndex = (stepName: string): number => {
+    const name = stepName.toLowerCase()
+    if (name.includes('prospect') || name.includes('enrich') || name.includes('intel')) return 0
+    if (name.includes('crm guardian') || name.includes('crm_guardian') || name.includes('guardian') || name.includes('validate crm')) return 1
+    if (name.includes('crm workbench') || name.includes('crm_workbench') || name.includes('dirty')) return 2
+    if (name.includes('policy sentinel') || name.includes('policy_sentinel') || name.includes('sentinel') || name.includes('discount')) return 3
+    if (name.includes('policy workbench') || name.includes('policy_workbench') || name.includes('review')) return 4
+    if (name.includes('deal composer') || name.includes('deal_composer') || name.includes('composer') || name.includes('proposal')) return 5
+    if (name.includes('revenue pulse') || name.includes('revenue_pulse') || name.includes('pulse') || name.includes('metrics')) return 6
+    return -1
+  }
 
-// Diagnostics Card
-function DiagnosticsCard() {
-  const [apiResponse, setApiResponse] = useState<string>('')
-  const [adminResponse, setAdminResponse] = useState<string>('')
-  const [isLoading, setIsLoading] = useState(false)
+  // Update node statuses when activeStepIndex changes
+  useEffect(() => {
+    setNodes((prevNodes) =>
+      prevNodes.map((node, index) => {
+        if (index < activeStepIndex) {
+          return { ...node, status: 'completed' }
+        } else if (index === activeStepIndex) {
+          // If it's a workbench, it might pause
+          if (node.type === 'workbench') {
+            return { ...node, status: 'paused' }
+          }
+          return { ...node, status: 'running' }
+        } else {
+          return { ...node, status: 'idle' }
+        }
+      })
+    )
+  }, [activeStepIndex])
 
-  const callApi = async (
-    endpoint: string,
-    setter: React.Dispatch<React.SetStateAction<string>>
-  ) => {
-    setIsLoading(true)
-    setter('Loading...')
+  const startDemo = async () => {
+    setIsRunning(true)
+    setActiveStepIndex(0)
+    setDemoState({ status: 'running', trace: [] })
+
     try {
-      const data = await apiClient(endpoint)
-      setter(JSON.stringify(data, null, 2))
-    } catch (error) {
-      setter(
-        `Error: ${error instanceof Error ? error.message : 'Unknown error'}`
-      )
+      const leadData = {
+        company: "Acme Corp",
+        industry: "FinTech",
+        employees: 240,
+        lead_score: 91,
+        deal_value: 75000,
+        engagement_level: "High",
+        simulate_crm_failure: true
+      }
+
+      const res = await fetch('/api/supervity', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(leadData)
+      })
+
+      if (!res.ok) {
+        throw new Error(`API returned ${res.status}`)
+      }
+
+      if (res.body) {
+        const reader = res.body.getReader()
+        const decoder = new TextDecoder()
+        let traceList: any[] = []
+
+        // Sequence of progress for fallback if real logs are minimal
+        let currentStepIdx = 0
+
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+
+          const chunk = decoder.decode(value, { stream: true })
+          const lines = chunk.split('\n')
+
+          for (const line of lines) {
+            if (line.startsWith('data: ')) {
+              const dataStr = line.replace('data: ', '').trim()
+              if (!dataStr) continue
+
+              try {
+                const parsed = JSON.parse(dataStr)
+                const logMessage = parsed.message || parsed.result || dataStr
+                const stepName = parsed.step || 'Execution Step'
+                
+                traceList = [...traceList, { step: stepName, result: logMessage }]
+                
+                // Map the active step index
+                const matchedIdx = getStepIndex(stepName)
+                if (matchedIdx !== -1) {
+                  currentStepIdx = matchedIdx
+                  setActiveStepIndex(matchedIdx)
+                } else {
+                  // Fallback: Slowly increment step
+                  if (traceList.length % 2 === 0 && currentStepIdx < 6) {
+                    currentStepIdx++
+                    setActiveStepIndex(currentStepIdx)
+                  }
+                }
+
+                setDemoState({ status: 'running', trace: traceList })
+
+                if (parsed.status === 'paused_for_human' || parsed.status === 'failed') {
+                  // Pause at CRM Workbench (index 2)
+                  setActiveStepIndex(2)
+                  setDemoState({ status: 'paused_for_human', trace: traceList })
+                  setIsRunning(false)
+                  return
+                }
+              } catch (e) {
+                traceList = [...traceList, { step: 'Supervity Stream', result: dataStr }]
+                setDemoState({ status: 'running', trace: traceList })
+              }
+            }
+          }
+        }
+      }
+
+      setActiveStepIndex(7) // All complete
+      setDemoState((prev: any) => ({ ...prev, status: 'completed' }))
+    } catch (err) {
+      console.error(err)
+      setDemoState({ status: 'error', trace: [{ step: 'Error', result: String(err) }] })
     } finally {
-      setIsLoading(false)
+      setIsRunning(false)
     }
   }
 
+  const zoomIn = () => setScale(prev => Math.min(prev + 0.1, 1.5))
+  const zoomOut = () => setScale(prev => Math.max(prev - 0.1, 0.5))
+  const resetZoom = () => setScale(0.9)
+
   return (
-    <Card className='relative col-span-12 h-full overflow-hidden'>
-      <CardWatermark opacity={3} scale={1.1} />
-      <CardHeader className='relative z-10'>
-        <CardTitle className='flex items-center gap-2'>
-          <Icons.activity
-            className='h-5 w-5 text-brand-cornflower'
-            strokeWidth={1.5}
-          />
-          System Diagnostics
-        </CardTitle>
-      </CardHeader>
-      <CardContent className='relative z-10 space-y-6'>
-        <div className='space-y-3'>
-          <div className='flex items-center justify-between'>
-            <div>
-              <p className='text-sm font-medium text-foreground'>
-                Standard Authorization
-              </p>
-              <p className='mt-0.5 font-mono text-xs text-muted-foreground'>
-                /api/test
-              </p>
-            </div>
+    <div className="space-y-6 bg-slate-950 min-h-screen text-white p-6 md:p-8 rounded-3xl border border-white/5 relative overflow-hidden">
+      
+      {/* Background Dotted Matrix Pattern */}
+      <div className="absolute inset-0 bg-[radial-gradient(#ffffff0a_1.5px,transparent_1.5px)] [background-size:24px_24px] pointer-events-none opacity-80" />
+
+      {/* Top Header Section */}
+      <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-white/5">
+        <div>
+          <div className="flex items-center gap-2 mb-1">
+            <div className={cn("h-2 w-2 rounded-full", isRunning ? "bg-cyan-500 animate-pulse" : "bg-emerald-500")} />
+            <span className="text-xs font-mono uppercase tracking-widest text-slate-400">
+              {isRunning ? 'Workflow Running' : 'System Ready'}
+            </span>
           </div>
-          <Button
-            onClick={() => callApi('/api/test', setApiResponse)}
-            disabled={isLoading}
-            variant='outline'
-            className='w-full'
-          >
-            {isLoading ? 'Running...' : 'Run Diagnostics'}
-          </Button>
-          {apiResponse && (
-            <div className='rounded-xl border border-border/50 bg-muted/30 p-4'>
-              <pre className='overflow-x-auto font-mono text-xs text-muted-foreground'>
-                <code>{apiResponse}</code>
-              </pre>
-            </div>
-          )}
+          <h1 className="text-3xl md:text-4xl font-extrabold tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-blue-400 via-indigo-400 to-purple-400">
+            Multi-Agent Revenue Orchestrator
+          </h1>
+          <p className="text-sm text-slate-400 mt-1 max-w-2xl">
+            Autonomous state machine coordinates specialized operators with human oversight exception paths.
+          </p>
         </div>
 
-        <div className='h-px bg-border/50' />
-
-        <div className='space-y-3'>
-          <div className='flex items-center justify-between'>
-            <div>
-              <p className='text-sm font-medium text-foreground'>
-                Admin Verification
-              </p>
-              <p className='mt-0.5 font-mono text-xs text-muted-foreground'>
-                /api/admin/dashboard
-              </p>
-            </div>
-          </div>
-          <Button
-            onClick={() => callApi('/api/admin/dashboard', setAdminResponse)}
-            disabled={isLoading}
-            variant='gradient'
-            className='w-full'
+        <div className="flex items-center gap-3">
+          <Button 
+            onClick={startDemo} 
+            disabled={isRunning} 
+            className="bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white px-6 py-5 rounded-xl shadow-lg shadow-indigo-500/10 font-semibold"
           >
-            {isLoading ? 'Verifying...' : 'Verify Admin Access'}
-            <Icons.arrowRight className='ml-2 h-4 w-4' />
+            {isRunning ? (
+              <>
+                <Icons.loader className="mr-2 h-4 w-4 animate-spin" />
+                Orchestrating...
+              </>
+            ) : 'Simulate Inbound Lead Event'}
           </Button>
-          {adminResponse && (
-            <div className='rounded-xl border border-border/50 bg-muted/30 p-4'>
-              <pre className='overflow-x-auto font-mono text-xs text-muted-foreground'>
-                <code>{adminResponse}</code>
-              </pre>
-            </div>
-          )}
         </div>
-      </CardContent>
-    </Card>
-  )
-}
-
-// Main Dashboard — no auth required, renders directly
-export default function HomePage() {
-  return (
-    <motion.div
-      className='space-y-6'
-      variants={containerVariants}
-      initial='hidden'
-      animate='visible'
-    >
-      {/* Hero Section */}
-      <HeroSection userName='Developer' />
-
-      {/* Stats Grid - Bento style */}
-      <div className='grid grid-cols-2 gap-4 lg:grid-cols-4'>
-        <StatCard
-          title='Total Users'
-          value={10400}
-          icon={Icons.users}
-          trend={{ value: '+12%', positive: true }}
-          colorClass='bg-brand-navy'
-          delay={0.1}
-        />
-        <StatCard
-          title='Active Sessions'
-          value={524}
-          icon={Icons.activity}
-          trend={{ value: '+8%', positive: true }}
-          colorClass='bg-brand-cornflower'
-          delay={0.2}
-        />
-        <StatCard
-          title='Success Rate'
-          value={98}
-          suffix='%'
-          icon={Icons.checkCircle}
-          trend={{ value: '+2%', positive: true }}
-          colorClass='bg-brand-purple'
-          delay={0.3}
-        />
-        <StatCard
-          title='AI Confidence'
-          value={96}
-          suffix='%'
-          icon={Icons.sparkles}
-          trend={{ value: 'Stable', positive: true }}
-          colorClass='bg-gradient-to-br from-brand-navy to-brand-purple'
-          delay={0.4}
-        />
       </div>
 
-      {/* Activity Chart - Full Width */}
-      <motion.div variants={itemVariants}>
-        <ActivityChart className='col-span-12' />
-      </motion.div>
+      {/* Main Board Grid Layout */}
+      <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        
+        {/* Left Side: Stats and Real-time Console */}
+        <div className="lg:col-span-4 space-y-6">
+          
+          {/* Stats Cards */}
+          <div className="grid grid-cols-2 gap-4">
+            <Card className="bg-slate-900/60 border-white/5 backdrop-blur-xl">
+              <CardContent className="p-4">
+                <p className="text-xs text-slate-400 font-medium">Orchestrator Runs</p>
+                <h4 className="text-2xl font-bold mt-1 text-white">14,280</h4>
+              </CardContent>
+            </Card>
+            <Card className="bg-slate-900/60 border-white/5 backdrop-blur-xl">
+              <CardContent className="p-4">
+                <p className="text-xs text-slate-400 font-medium">Conversion Rate</p>
+                <h4 className="text-2xl font-bold mt-1 text-emerald-400">68%</h4>
+              </CardContent>
+            </Card>
+            <Card className="bg-slate-900/60 border-white/5 backdrop-blur-xl col-span-2">
+              <CardContent className="p-4 flex items-center justify-between">
+                <div>
+                  <p className="text-xs text-slate-400 font-medium">Revenue Influenced</p>
+                  <h4 className="text-2xl font-bold mt-1 text-cyan-400">$8.5M</h4>
+                </div>
+                <Icons.trendingUp className="h-8 w-8 text-cyan-500/50" />
+              </CardContent>
+            </Card>
+          </div>
 
-      {/* System Diagnostics */}
-      <motion.div
-        className='grid gap-6 lg:grid-cols-12'
-        variants={itemVariants}
-      >
-        <DiagnosticsCard />
-      </motion.div>
-    </motion.div>
+          {/* Running Console / Log Stream */}
+          <Card className="bg-slate-900/60 border-white/5 backdrop-blur-xl h-[420px] flex flex-col">
+            <CardHeader className="py-4 border-b border-white/5">
+              <CardTitle className="text-sm font-semibold flex items-center gap-2 text-slate-200">
+                <Icons.activity className="h-4 w-4 text-indigo-400" />
+                Live Execution Console
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="flex-1 overflow-y-auto p-4 space-y-3 font-mono text-xs text-slate-300">
+              {demoState.trace.length === 0 ? (
+                <div className="h-full flex items-center justify-center text-slate-500 italic">
+                  Waiting to trigger event...
+                </div>
+              ) : (
+                demoState.trace.map((item: any, idx: number) => (
+                  <motion.div 
+                    key={idx}
+                    initial={{ opacity: 0, x: -10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    className="p-2.5 rounded-lg bg-slate-950/40 border border-white/5 space-y-1"
+                  >
+                    <div className="flex justify-between items-center text-[10px] text-indigo-400">
+                      <span>[{idx + 1}] {item.step}</span>
+                      <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 animate-pulse" />
+                    </div>
+                    <p className="text-slate-300 leading-relaxed">{item.result}</p>
+                  </motion.div>
+                ))
+              )}
+            </CardContent>
+          </Card>
+
+          {/* HIIL Notification Banner */}
+          <AnimatePresence>
+            {demoState.status === 'paused_for_human' && (
+              <motion.div 
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 20 }}
+                className="p-5 rounded-2xl bg-amber-950/20 border border-amber-500/30 space-y-3"
+              >
+                <div className="flex items-center gap-2.5">
+                  <Icons.alertTriangle className="h-5 w-5 text-amber-400" />
+                  <h4 className="font-bold text-white text-sm">Human Intervention Required</h4>
+                </div>
+                <p className="text-xs text-amber-200/80 leading-relaxed">
+                  The CRM Guardian detected missing mandatory fields. The flow is safely suspended at the <strong>CRM Workbench</strong>.
+                </p>
+                <Button 
+                  onClick={() => window.location.href = '/workbench'}
+                  className="w-full bg-amber-600 hover:bg-amber-500 text-white rounded-lg py-2.5 text-xs font-semibold"
+                >
+                  Resolve Exceptions in Workbench
+                </Button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* Right Side: The Premium Visual Flowchart */}
+        <div className="lg:col-span-8 relative rounded-2xl bg-slate-900/30 border border-white/5 overflow-hidden min-h-[700px] flex items-center justify-center p-4">
+          
+          {/* Dotted background specific to the canvas */}
+          <div className="absolute inset-0 bg-[radial-gradient(#ffffff04_1px,transparent_1px)] [background-size:16px_16px] pointer-events-none" />
+
+          {/* Interactive Zoom Tools Panel */}
+          <div className="absolute bottom-4 left-4 z-20 flex items-center gap-2 bg-slate-950/80 border border-white/10 rounded-lg p-1.5 shadow-2xl backdrop-blur-md">
+            <button onClick={zoomIn} className="p-2 hover:bg-white/5 rounded-md text-slate-400 hover:text-white transition-colors">
+              <Icons.plus className="h-4 w-4" />
+            </button>
+            <div className="w-px h-4 bg-white/10" />
+            <button onClick={zoomOut} className="p-2 hover:bg-white/5 rounded-md text-slate-400 hover:text-white transition-colors">
+              <Icons.minus className="h-4 w-4" />
+            </button>
+            <div className="w-px h-4 bg-white/10" />
+            <button onClick={resetZoom} className="p-2 hover:bg-white/5 rounded-md text-slate-400 hover:text-white transition-colors font-mono text-[10px]">
+              RESET
+            </button>
+          </div>
+
+          {/* Dynamic Flowchart Wrapper with Zoom and Pan Transform */}
+          <div 
+            className="w-full flex flex-col items-center py-8 origin-center transition-all duration-300 ease-out"
+            style={{ transform: `scale(${scale})` }}
+          >
+            {nodes.map((node, index) => {
+              const IconComponent = node.icon
+              const isNodeRunning = node.status === 'running'
+              const isNodeCompleted = node.status === 'completed'
+              const isNodePaused = node.status === 'paused'
+
+              return (
+                <div key={node.id} className="w-full max-w-[500px] flex flex-col items-center">
+                  
+                  {/* Dynamic Arrow Connector with flow simulation */}
+                  {index > 0 && (
+                    <div className="h-16 flex flex-col items-center justify-center relative w-full">
+                      {/* Dashed connector line */}
+                      <div className={cn(
+                        "w-[2px] h-full transition-all duration-300",
+                        isNodeCompleted ? "bg-emerald-500" :
+                        isNodeRunning ? "bg-gradient-to-b from-emerald-500 to-cyan-500" : "bg-white/10"
+                      )} />
+                      
+                      {/* Flow label */}
+                      {node.conditionLabel && (
+                        <div className={cn(
+                          "absolute px-3 py-1 rounded-full text-[10px] font-mono border backdrop-blur-md transition-all duration-300",
+                          node.type === 'workbench' 
+                            ? "bg-amber-950/80 border-amber-500/30 text-amber-400" 
+                            : "bg-slate-900/90 border-white/10 text-slate-400",
+                          isNodeCompleted && "border-emerald-500/30 text-emerald-400",
+                          isNodeRunning && "border-cyan-500/30 text-cyan-400 animate-pulse"
+                        )}>
+                          {node.conditionLabel}
+                        </div>
+                      )}
+
+                      {/* Moving flow particle */}
+                      {isNodeRunning && (
+                        <motion.div 
+                          className="absolute w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_8px_#22d3ee]"
+                          animate={{ y: [-32, 32] }}
+                          transition={{ repeat: Infinity, duration: 1.5, ease: "linear" }}
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  {/* Flowchart Node Card */}
+                  <motion.div 
+                    className="w-full relative"
+                    whileHover={{ scale: 1.02 }}
+                    transition={{ type: "spring", stiffness: 400, damping: 25 }}
+                  >
+                    <Card className={cn(
+                      "border transition-all duration-500 backdrop-blur-xl relative overflow-hidden",
+                      node.type === 'workbench' 
+                        ? isNodePaused 
+                          ? "bg-amber-950/30 border-amber-500 shadow-[0_0_20px_rgba(245,158,11,0.2)]" 
+                          : "bg-amber-950/10 border-amber-500/20"
+                        : isNodeRunning
+                          ? "bg-slate-900/80 border-cyan-500 shadow-[0_0_20px_rgba(34,211,238,0.25)]"
+                          : isNodeCompleted
+                            ? "bg-slate-900/80 border-emerald-500 shadow-[0_0_15px_rgba(16,185,129,0.15)]"
+                            : "bg-slate-900/50 border-white/5 opacity-60"
+                    )}>
+                      
+                      {/* Active glowing ring or pulse */}
+                      {isNodeRunning && (
+                        <div className="absolute inset-0 bg-gradient-to-r from-cyan-500/10 via-indigo-500/10 to-transparent animate-pulse pointer-events-none" />
+                      )}
+
+                      <CardContent className="p-5 flex items-start gap-4">
+                        
+                        {/* Icon Slot */}
+                        <div className={cn(
+                          "w-12 h-12 rounded-xl flex items-center justify-center border transition-all duration-500",
+                          node.type === 'workbench'
+                            ? isNodePaused 
+                              ? "bg-amber-500/20 border-amber-500 text-amber-400 shadow-[0_0_10px_rgba(245,158,11,0.4)]"
+                              : "bg-amber-950/30 border-amber-500/30 text-amber-500/60"
+                            : isNodeRunning
+                              ? "bg-cyan-500/20 border-cyan-400 text-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.4)] animate-pulse"
+                              : isNodeCompleted
+                                ? "bg-emerald-500/20 border-emerald-500 text-emerald-400"
+                                : "bg-white/5 border-white/10 text-slate-500"
+                        )}>
+                          <IconComponent className="h-6 w-6" strokeWidth={1.5} />
+                        </div>
+
+                        {/* Node Content */}
+                        <div className="flex-1 space-y-1">
+                          <div className="flex items-center justify-between">
+                            <span className={cn(
+                              "text-xs font-semibold uppercase tracking-wider",
+                              node.type === 'workbench' ? "text-amber-400" : "text-indigo-400"
+                            )}>
+                              {node.type === 'workbench' ? 'HUMAN CO-PILOT' : 'AI OPERATOR'}
+                            </span>
+                            
+                            {/* Sub Icons Badges */}
+                            {node.subIcons && (
+                              <div className="flex items-center gap-1.5">
+                                {node.subIcons.map((SubIcon, sIdx) => (
+                                  <div key={sIdx} className="p-1 rounded bg-white/5 border border-white/10 text-slate-400">
+                                    <SubIcon className="h-3 w-3" />
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          <h3 className={cn(
+                            "text-base font-bold transition-all duration-300",
+                            isNodeRunning ? "text-cyan-400" :
+                            isNodeCompleted ? "text-emerald-400" : "text-white"
+                          )}>
+                            {node.title}
+                          </h3>
+                          
+                          <p className="text-xs text-slate-400 leading-relaxed">
+                            {node.description}
+                          </p>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  </motion.div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+
+      </div>
+    </div>
   )
 }

@@ -30,6 +30,7 @@ COPY alembic ./alembic/
 COPY alembic.ini ./
 COPY scripts ./scripts/
 COPY start_gunicorn.sh ./
+RUN sed -i 's/\r$//' start_gunicorn.sh
 
 RUN chmod -R 755 /app/*/
 # Make scripts executable
